@@ -1,0 +1,1096 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Grateful Dead - Concert Venues Map</title>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+
+  <style>
+    /*
+     * STEAL YOUR FACE palette
+     *   Skull white : #e8e8e8
+     *   Stealie red : #c41230   (left / fire side of bolt)
+     *   Stealie blue: #1a4a9c   (right / ice side of bolt)
+     *   Background  : #080808
+     *   Panel bg    : #111111
+     *   Divider     : #222222
+     */
+    :root {
+      --red:  #c41230;
+      --blue: #1a4a9c;
+      --bone: #e8e8e8;
+      --dim:  #666666;
+      --bg:   #080808;
+      --panel:#111111;
+      --line: #222222;
+    }
+
+    * { margin:0; padding:0; box-sizing:border-box; }
+
+    body {
+      font-family: 'Georgia', serif;
+      background: var(--bg);
+      color: var(--bone);
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    /* ---- HEADER ---- */
+    #header {
+      background: #000;
+      /* Red|blue hard split along the bottom border */
+      border-bottom: 3px solid;
+      border-image: linear-gradient(to right, var(--red) 50%, var(--blue) 50%) 1;
+      padding: 9px 18px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-shrink: 0;
+    }
+    #header .skull { font-size:2em; line-height:1; filter: grayscale(1) brightness(1.6); }
+    #header h1 {
+      font-size: 1.25em;
+      color: var(--bone);
+      letter-spacing: 3px;
+      text-transform: uppercase;
+    }
+    #header p { font-size:.72em; color:var(--dim); letter-spacing:1px; margin-top:2px; }
+
+    /* Red/blue split bolt in the header corner */
+    .bolt-split {
+      margin-left: auto;
+      font-size: 1.6em;
+      line-height: 1;
+      /* clip left half red, right half blue via text gradient */
+      background: linear-gradient(to right, var(--red) 50%, var(--blue) 50%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      filter: drop-shadow(0 0 6px rgba(196,18,48,.5));
+    }
+
+    /* ---- STATS BAR ---- */
+    #stats-bar {
+      background: #0c0c0c;
+      border-bottom: 1px solid var(--line);
+      padding: 5px 18px;
+      display: flex;
+      gap: 20px;
+      font-size: .75em;
+      color: var(--dim);
+      flex-shrink: 0;
+      align-items: center;
+    }
+    #stats-bar strong { color: var(--bone); }
+    #filter-note { color: var(--red) !important; font-style: italic; }
+
+    /* ---- MAIN ---- */
+    #main { flex:1; display:flex; overflow:hidden; }
+
+    /* ---- SIDEBAR ---- */
+    #sidebar {
+      width: 290px;
+      min-width: 290px;
+      background: var(--panel);
+      border-right: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    #sidebar-header {
+      padding: 7px 12px;
+      border-bottom: 1px solid var(--line);
+      font-size: .65em;
+      color: var(--dim);
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      flex-shrink: 0;
+      /* thin red/blue underline echoes the bolt */
+      background: linear-gradient(to right, var(--red) 50%, var(--blue) 50%) bottom / 100% 2px no-repeat,
+                  var(--panel);
+    }
+
+    #song-search {
+      width: 100%;
+      background: #000;
+      border: none;
+      border-bottom: 1px solid var(--line);
+      color: var(--bone);
+      font-family: 'Georgia', serif;
+      font-size: .82em;
+      padding: 8px 12px;
+      flex-shrink: 0;
+    }
+    #song-search::placeholder { color: #333; }
+    #song-search:focus { outline:none; background:#0a0a0a; }
+
+    #song-list { flex:1; overflow-y:auto; }
+    #song-list::-webkit-scrollbar { width:4px; }
+    #song-list::-webkit-scrollbar-track { background:#000; }
+    #song-list::-webkit-scrollbar-thumb { background:#333; border-radius:2px; }
+
+    .song-item {
+      padding: 7px 12px;
+      cursor: pointer;
+      font-size: .79em;
+      color: #aaa;
+      border-bottom: 1px solid #161616;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      transition: background .08s;
+    }
+    .song-item:hover  { background:#1a1a1a; color:var(--bone); }
+    .song-item.active {
+      background: #0e0e0e;
+      color: var(--bone);
+      border-left: 3px solid var(--red);
+      padding-left: 9px;
+      border-right: 3px solid var(--blue);
+      padding-right: 9px;
+    }
+    .song-plays { font-size:.78em; color:#444; white-space:nowrap; margin-left:6px; }
+    .song-item.active .song-plays { color: var(--blue); }
+
+    /* ---- DASHBOARD ---- */
+    #dashboard {
+      border-top: 3px solid;
+      border-image: linear-gradient(to right, var(--red) 50%, var(--blue) 50%) 1;
+      background: #000;
+      padding: 10px;
+      flex-shrink: 0;
+      display: none;
+    }
+    #dashboard.visible { display:block; }
+
+    /* Song name with skull on left, bolt motif */
+    #dash-song-name {
+      font-size: .88em;
+      font-weight: bold;
+      color: var(--bone);
+      text-align: center;
+      margin-bottom: 10px;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      padding-bottom: 8px;
+      /* hard red|blue split underline */
+      border-bottom: 2px solid;
+      border-image: linear-gradient(to right, var(--red) 50%, var(--blue) 50%) 1;
+    }
+
+    /* 4 cards: alternate red-accent / blue-accent left border */
+    .stat-card {
+      background: #0e0e0e;
+      border: 1px solid var(--line);
+      border-radius: 0;
+      padding: 7px 9px 7px 11px;
+      margin-bottom: 5px;
+      position: relative;
+    }
+    .stat-card:last-child { margin-bottom:0; }
+
+    /* Left accent bar - red for odd cards, blue for even */
+    .stat-card:nth-child(odd)  { border-left: 3px solid var(--red); }
+    .stat-card:nth-child(even) { border-left: 3px solid var(--blue); }
+
+    .stat-label {
+      font-size: .58em;
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+      margin-bottom: 2px;
+    }
+    .stat-card:nth-child(odd)  .stat-label { color: var(--red); }
+    .stat-card:nth-child(even) .stat-label { color: var(--blue); }
+
+    .stat-value {
+      font-size: .92em;
+      color: var(--bone);
+      font-weight: bold;
+    }
+    .stat-sub {
+      font-size: .67em;
+      color: #888;
+      margin-top: 2px;
+      line-height: 1.4;
+      white-space: pre-line;
+    }
+
+    #clear-filter {
+      display: block;
+      width: 100%;
+      margin-top: 8px;
+      background: transparent;
+      border: 1px solid #222;
+      border-radius: 0;
+      color: #444;
+      font-family: 'Georgia', serif;
+      font-size: .72em;
+      padding: 5px;
+      cursor: pointer;
+      letter-spacing: 1px;
+      transition: color .1s, border-color .1s;
+    }
+    #clear-filter:hover { color:var(--bone); border-color:#555; }
+
+    /* ---- MAP ---- */
+    #map { flex:1; position:relative; }
+
+    /* ---- LEGEND ---- */
+    #legend {
+      position: absolute;
+      bottom: 28px;
+      right: 10px;
+      z-index: 1000;
+      background: rgba(0,0,0,.92);
+      border: 1px solid #333;
+      border-top: 3px solid;
+      border-image: linear-gradient(to right, var(--red) 50%, var(--blue) 50%) 1;
+      padding: 9px 13px;
+      font-size: .71em;
+      color: #888;
+      line-height: 1.9;
+    }
+    #legend h4 { color:var(--bone); margin-bottom:3px; font-size:.87em; letter-spacing:1px; }
+    #legend .dot { display:inline-block; border-radius:50%; margin-right:5px; vertical-align:middle; }
+
+    /* ---- CLUSTERS ---- */
+    /* Small = blue, Medium = split, Large = red  */
+    .marker-cluster-small  { background-color:rgba(26,74,156,.4); }
+    .marker-cluster-small div  { background-color:rgba(26,74,156,.85); color:#fff; font-weight:bold; }
+    .marker-cluster-medium { background-color:rgba(80,30,80,.4); }
+    .marker-cluster-medium div { background-color:rgba(100,20,100,.85); color:#fff; font-weight:bold; }
+    .marker-cluster-large  { background-color:rgba(196,18,48,.4); }
+    .marker-cluster-large div  { background-color:rgba(196,18,48,.85); color:#fff; font-weight:bold; }
+
+    /* ---- POPUPS ---- */
+    .leaflet-popup-content-wrapper {
+      background:#0e0e0e; border:1px solid #333; border-radius:0; color:var(--bone);
+      border-top: 2px solid var(--red);
+    }
+    .leaflet-popup-tip { background:#333; }
+    .pu-venue  { font-size:.95em; font-weight:bold; color:var(--bone); margin-bottom:3px; letter-spacing:.5px; }
+    .pu-loc    { font-size:.78em; color:var(--blue); margin-bottom:5px; }
+    .pu-detail { font-size:.75em; color:#888; line-height:1.5; }
+    .pu-detail span { color:var(--red); }
+  </style>
+</head>
+<body>
+
+<div id="header">
+  <div class="skull">&#x1F480;</div>
+  <div>
+    <h1>GRATEFUL DEAD &mdash; CONCERT VENUES</h1>
+    <p>1965 &ndash; 1995 &nbsp;&bull;&nbsp; ~2,350 shows &nbsp;&bull;&nbsp; North America, Europe &amp; Egypt</p>
+  </div>
+  <div class="bolt-split">&#x26A1;</div>
+</div>
+
+<div id="stats-bar">
+  <span><strong id="venue-count">0</strong> venues</span>
+  <span><strong>~2,350</strong> total shows</span>
+  <span><strong>30</strong> years</span>
+  <span id="filter-note" style="color:#e88020;display:none;"></span>
+  <span style="margin-left:auto;color:#555;">Circle size = show count &nbsp;&bull;&nbsp; Select a song to filter</span>
+</div>
+
+<div id="main">
+
+  <!-- SIDEBAR -->
+  <div id="sidebar">
+    <div id="sidebar-header">Filter by song &nbsp;&#x1F480;</div>
+    <input id="song-search" placeholder="Search songs..." oninput="filterSongList()" />
+    <div id="song-list"></div>
+
+    <div id="dashboard">
+      <div id="dash-song-name"></div>
+      <div class="stat-card">
+        <div class="stat-label">Total Times Played</div>
+        <div class="stat-value" id="d-total"></div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">First Played</div>
+        <div class="stat-value" id="d-first-date"></div>
+        <div class="stat-sub" id="d-first-venue"></div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Last Played</div>
+        <div class="stat-value" id="d-last-date"></div>
+        <div class="stat-sub" id="d-last-venue"></div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Longest Gap Between Plays</div>
+        <div class="stat-value" id="d-gap-dur"></div>
+        <div class="stat-sub" id="d-gap-detail"></div>
+      </div>
+      <button id="clear-filter" onclick="clearSong()">&#x2715; Clear filter</button>
+    </div>
+  </div><!-- /sidebar -->
+
+  <div id="map"></div>
+
+</div><!-- /main -->
+
+<div id="legend">
+  <h4>SHOW COUNT</h4>
+  <div><span class="dot" style="width:8px;height:8px;background:#666;"></span> 1&ndash;7 shows</div>
+  <div><span class="dot" style="width:13px;height:13px;background:#1a4a9c;"></span> 8&ndash;19 shows</div>
+  <div><span class="dot" style="width:20px;height:20px;background:#c41230;"></span> 20+ shows</div>
+  <hr style="border-color:#333;margin:5px 0;" />
+  <div style="color:#888;font-size:.88em;">Data: Deadbase / official archives</div>
+</div>
+
+<script>
+// =============================================================================
+// VENUE DATA  [name, city, state, lat, lon, shows, notes]
+// =============================================================================
+const venues = [
+  // ---- SAN FRANCISCO BAY AREA ----
+  ["Fillmore Auditorium",           "San Francisco",    "CA", 37.7733,-122.4330, 12,  "Early GD home base, 1966-1968"],
+  ["Fillmore West",                 "San Francisco",    "CA", 37.7833,-122.4374, 50,  "Premier SF rock venue 1968-1971"],
+  ["Winterland Ballroom",           "San Francisco",    "CA", 37.7847,-122.4390, 52,  "Final Winterland show Dec 31, 1978"],
+  ["Avalon Ballroom",               "San Francisco",    "CA", 37.7736,-122.4191, 20,  "Psychedelic dance hall, 1966-1968"],
+  ["Carousel Ballroom",             "San Francisco",    "CA", 37.7832,-122.4217,  8,  "Briefly co-owned by the Dead, 1968"],
+  ["Cow Palace",                    "Daly City",        "CA", 37.6836,-122.4018, 18,  "New Year's Eve shows"],
+  ["Greek Theatre",                 "Berkeley",         "CA", 37.8795,-122.2587, 35,  "Beautiful outdoor amphitheatre"],
+  ["Oakland-Alameda County Coliseum","Oakland",         "CA", 37.7516,-122.2005, 28,  "Large arena shows"],
+  ["Henry J. Kaiser Auditorium",    "Oakland",          "CA", 37.8044,-122.2712, 14,  "Oakland Auditorium"],
+  ["Frost Amphitheater",            "Stanford",         "CA", 37.4244,-122.1708, 15,  "Stanford University outdoor stage"],
+  ["Shoreline Amphitheatre",        "Mountain View",    "CA", 37.4263,-122.0808, 26,  "Summer home 1987-1995"],
+  ["Cal Expo Amphitheatre",         "Sacramento",       "CA", 38.5986,-121.4218, 12,  "State Fairgrounds venue"],
+  ["UC Davis",                      "Davis",            "CA", 38.5382,-121.7617,  6,  "Campus shows 1969-1970"],
+  ["Ventura County Fairgrounds",    "Ventura",          "CA", 34.2805,-119.2945, 10,  "Outdoor fairgrounds shows"],
+  ["Hollywood Bowl",                "Los Angeles",      "CA", 34.1122,-118.3392,  5,  "Iconic outdoor amphitheatre"],
+  ["Shrine Auditorium",             "Los Angeles",      "CA", 34.0236,-118.2775,  8,  "Historic LA venue"],
+  ["The Forum",                     "Inglewood",        "CA", 33.9583,-118.3414, 20,  "LA area arena"],
+  ["Del Mar Fairgrounds",           "Del Mar",          "CA", 32.9709,-117.2615, 22,  "San Diego area, many summer shows"],
+  ["Community Concourse",           "San Diego",        "CA", 32.7157,-117.1611,  8,  "San Diego shows"],
+  ["Pauley Ballroom",               "Berkeley",         "CA", 37.8697,-122.2596,  4,  "UC Berkeley, very early shows"],
+  ["Eagles Auditorium",             "San Francisco",    "CA", 37.7826,-122.4203,  5,  "Early SF venue"],
+  ["Stanford University Frost",     "Palo Alto",        "CA", 37.4346,-122.1609,  6,  "Outdoor campus shows"],
+  ["UC Santa Barbara",              "Isla Vista",       "CA", 34.4140,-119.8489,  5,  "Campus shows"],
+  ["Long Beach Arena",              "Long Beach",       "CA", 33.7701,-118.1937,  8,  "Southern California arena"],
+  ["Santa Barbara County Bowl",     "Santa Barbara",    "CA", 34.4456,-119.7207,  6,  "Outdoor bowl"],
+  ["Swing Auditorium",              "San Bernardino",   "CA", 34.1083,-117.2898,  5,  "Inland Empire shows"],
+  ["Selland Arena",                 "Fresno",           "CA", 36.7378,-119.7871,  4,  "Central Valley arena"],
+  ["Memorial Auditorium",           "Sacramento",       "CA", 38.5816,-121.4944,  8,  "Downtown Sacramento"],
+  ["The Warfield",                  "San Francisco",    "CA", 37.7832,-122.4094, 21,  "Sept-Oct 1980 acoustic/electric runs; produced Reckoning & Dead Set albums"],
+  ["Bill Graham Civic Auditorium",  "San Francisco",    "CA", 37.7785,-122.4191, 11,  "SF Civic Aud; New Year's Eve runs 1983-84 and 1987-88"],
+  ["Irvine Meadows Amphitheatre",   "Irvine",           "CA", 33.6284,-117.7325, 15,  "Annual spring runs 1983-1989; outdoor Southern California venue"],
+  ["Glen Helen Regional Park",      "Devore",           "CA", 34.2326,-117.4030,  1,  "Sept 5, 1982 - US Festival; ~70,000 attendees, Steve Wozniak's tech festival"],
+  ["UC Irvine",                     "Irvine",           "CA", 33.6405,-117.8443,  3,  "Campus shows, late 1960s"],
+  ["Royce Hall, UCLA",              "Los Angeles",      "CA", 34.0739,-118.4410,  2,  "Intimate early 1970s shows"],
+
+  // ---- PACIFIC NORTHWEST ----
+  ["Autzen Stadium",                "Eugene",           "OR", 44.0570,-123.0689,  3,  "University of Oregon, 1982 & 1993"],
+  ["Memorial Coliseum",             "Portland",         "OR", 45.5331,-122.6665, 18,  "Portland arena"],
+  ["McDonald Theatre",              "Eugene",           "OR", 44.0521,-123.0908,  5,  "Historic Eugene venue"],
+  ["Seattle Center Coliseum",       "Seattle",          "WA", 47.6205,-122.3493, 20,  "Now KeyArena"],
+  ["Paramount Theatre",             "Seattle",          "WA", 47.6130,-122.3319,  8,  "Downtown Seattle"],
+  ["Spokane Coliseum",              "Spokane",          "WA", 47.6588,-117.4260,  4,  "Eastern Washington"],
+  ["McArthur Court",                "Eugene",           "OR", 44.0444,-123.0727,  3,  "U of Oregon arena; 1969, 1978, 1981"],
+  ["Silva Hall, Hult Center",       "Eugene",           "OR", 44.0500,-123.0907,  6,  "Intimate 2,448-seat concert hall; three-night runs 1983-1984"],
+
+  // ---- NEVADA ----
+  ["Harrah's at Lake Tahoe",        "Stateline",        "NV", 38.9600,-119.9439, 10,  "Casino resort shows"],
+  ["Lawlor Events Center",          "Reno",             "NV", 39.5413,-119.8071,  8,  "University of Nevada"],
+  ["Thomas & Mack Center",          "Las Vegas",        "NV", 36.0894,-115.1524,  6,  "UNLV arena"],
+
+  // ---- COLORADO ----
+  ["Red Rocks Amphitheatre",        "Morrison",         "CO", 39.6653,-105.2057, 30,  "Legendary natural outdoor venue"],
+  ["McNichols Sports Arena",        "Denver",           "CO", 39.7508,-105.0007, 22,  "Now demolished"],
+  ["Folsom Field",                  "Boulder",          "CO", 40.0089,-105.2666,  5,  "University of Colorado stadium"],
+  ["Rainbow Music Hall",            "Denver",           "CO", 39.7392,-104.9903,  4,  "Small Denver club"],
+
+  // ---- SOUTHWEST / TEXAS ----
+  ["University Activity Center",    "Tempe",            "AZ", 33.4242,-111.9281,  6,  "Arizona State University"],
+  ["McKale Center",                 "Tucson",           "AZ", 32.2319,-110.9501,  4,  "University of Arizona"],
+  ["Tingley Coliseum",              "Albuquerque",      "NM", 35.0824,-106.6600,  5,  "New Mexico State Fairgrounds"],
+  ["Manor Downs",                   "Manor",            "TX", 30.3435, -97.5299,  5,  "Outdoor raceway east of Austin; July 4 runs 1981-1982"],
+  ["The Summit",                    "Houston",          "TX", 29.7234, -95.4068,  4,  "Houston NBA arena; 1978, 1981, 1988"],
+  ["Hofheinz Pavilion",             "Houston",          "TX", 29.7200, -95.3400,  3,  "University of Houston; 1972 and 1977"],
+  ["Reunion Arena",                 "Dallas",           "TX", 32.7831, -96.8107,  1,  "Oct 21, 1988; last Texas arena show"],
+  ["Starlight Theatre",             "Kansas City",      "MO", 39.0392, -94.5534,  3,  "Outdoor amphitheatre; 1982, 1984, 1985"],
+  ["Sandstone Amphitheater",        "Bonner Springs",   "KS", 39.0625, -94.8939,  3,  "Near Kansas City; 1990-1991"],
+
+  // ---- MIDWEST ----
+  ["Alpine Valley Music Theatre",   "East Troy",        "WI", 42.6833, -88.2933, 28,  "Beloved outdoor amphitheatre, WI"],
+  ["Soldier Field",                 "Chicago",          "IL", 41.8623, -87.6167,  6,  "1995 final show was at Soldier Field"],
+  ["Chicago Stadium",               "Chicago",          "IL", 41.8801, -87.6741, 18,  "Old Chicago arena"],
+  ["Arie Crown Theater",            "Chicago",          "IL", 41.8508, -87.6158,  5,  "McCormick Place"],
+  ["Auditorium Theatre",            "Chicago",          "IL", 41.8724, -87.6265,  6,  "Historic downtown Chicago"],
+  ["Paramount Theatre",             "Aurora",           "IL", 41.7606, -88.3201,  3,  "Suburban Chicago"],
+  ["Mississippi River Festival",    "Edwardsville",     "IL", 38.8003, -89.9534,  6,  "Southern Illinois University, 1969-1972"],
+  ["Kiel Auditorium",               "St. Louis",        "MO", 38.6270, -90.2046, 14,  "St. Louis arena"],
+  ["Busch Memorial Center",         "St. Louis",        "MO", 38.6488, -90.3108,  4,  "SLU campus"],
+  ["Market Square Arena",           "Indianapolis",     "IN", 39.7684, -86.1581,  8,  "Indy arena"],
+  ["Roberts Stadium",               "Evansville",       "IN", 37.9726, -87.5711,  3,  "Southern Indiana"],
+  ["Riverfront Coliseum",           "Cincinnati",       "OH", 39.0966, -84.5138, 14,  "Now Heritage Bank Center"],
+  ["Richfield Coliseum",            "Richfield",        "OH", 41.2023, -81.6340, 18,  "Between Cleveland & Akron"],
+  ["Public Auditorium",             "Cleveland",        "OH", 41.5083, -81.6944,  8,  "Downtown Cleveland"],
+  ["Cobo Arena",                    "Detroit",          "MI", 42.3314, -83.0458, 18,  "Detroit riverfront"],
+  ["Pontiac Silverdome",            "Pontiac",          "MI", 42.6454, -83.2791,  4,  "Large Michigan arena"],
+  ["Wings Stadium",                 "Kalamazoo",        "MI", 42.2917, -85.5872,  4,  "Western Michigan arena"],
+  ["Crisler Arena",                 "Ann Arbor",        "MI", 42.2780, -83.7430,  6,  "University of Michigan"],
+  ["Assembly Hall",                 "Bloomington",      "IN", 39.1760, -86.5240,  5,  "Indiana University"],
+  ["Milwaukee Auditorium",          "Milwaukee",        "WI", 43.0380, -87.9197,  8,  "Downtown Milwaukee"],
+  ["Met Center",                    "Bloomington",      "MN", 44.8408, -93.4480,  8,  "Twin Cities area"],
+  ["Kemper Arena",                  "Kansas City",      "MO", 39.1001, -94.5814,  8,  "Kansas City arena"],
+  ["Civic Center Music Hall",       "Oklahoma City",    "OK", 35.4676, -97.5164,  3,  "Oklahoma City"],
+  ["Lloyd Noble Center",            "Norman",           "OK", 35.2023, -97.4525,  3,  "University of Oklahoma"],
+  ["Moody Coliseum",                "Dallas",           "TX", 32.8523, -96.7842,  4,  "SMU arena"],
+  ["Sam Houston Coliseum",          "Houston",          "TX", 29.7540, -95.3629,  5,  "Houston arena"],
+  ["Palmer Auditorium",             "Austin",           "TX", 30.2672, -97.7431,  4,  "Austin venue"],
+  ["Louisiana State University",    "Baton Rouge",      "LA", 30.4133, -91.1800,  3,  "LSU campus"],
+  ["World Music Theatre",           "Tinley Park",      "IL", 41.5667, -87.8000,  3,  "Large outdoor amphitheatre south of Chicago; July 1990"],
+  ["Freedom Hall",                  "Louisville",       "KY", 38.2300, -85.7583,  4,  "Kentucky State Fair Arena; 1974, 1989, 1993"],
+  ["Rupp Arena",                    "Lexington",        "KY", 38.0500, -84.5050,  2,  "Home of UK Wildcats; April 21, 1978"],
+  ["Blossom Music Center",          "Cuyahoga Falls",   "OH", 41.1428, -81.4984,  2,  "Summer home of Cleveland Orchestra; 1984-1985"],
+  ["Buckeye Lake Music Center",     "Hebron",           "OH", 39.9651, -82.5416,  5,  "Annual summer stop 1988-1994; legendary 1991 show; now Legend Valley"],
+  ["Riverbend Music Center",        "Cincinnati",       "OH", 39.1100, -84.4167,  2,  "Outdoor Cincinnati amphitheatre; 1985-1986"],
+  ["Pine Knob Music Theatre",       "Clarkston",        "MI", 42.7298, -83.4052,  4,  "Suburban Detroit outdoor amphitheatre; 1980, 1984, 1991"],
+  ["Deer Creek Music Center",       "Noblesville",      "IN", 39.9800, -86.0600,  8,  "Major 1990s summer stop near Indianapolis; now Ruoff Music Center"],
+
+  // ---- SOUTHEAST ----
+  ["Fox Theatre",                   "Atlanta",          "GA", 33.7725, -84.3858,  8,  "Ornate Atlanta movie palace"],
+  ["Omni Coliseum",                 "Atlanta",          "GA", 33.7579, -84.3903, 12,  "Atlanta arena, now demolished"],
+  ["Auditorium Theatre",            "Atlanta",          "GA", 33.7490, -84.3880,  3,  "Atlanta Municipal Auditorium"],
+  ["Charlotte Coliseum",            "Charlotte",        "NC", 35.2271, -80.8431,  6,  "North Carolina arena"],
+  ["Hampton Coliseum",              "Hampton",          "VA", 37.0299, -76.3452, 30,  "Famous for fall tour stops"],
+  ["Scope Arena",                   "Norfolk",          "VA", 36.8468, -76.2951,  4,  "Virginia arena"],
+  ["Capital Centre",                "Landover",         "MD", 38.9312, -76.8672, 24,  "Washington DC area arena"],
+  ["Baltimore Civic Center",        "Baltimore",        "MD", 39.2904, -76.6122, 10,  "Baltimore arena"],
+  ["Warehouse",                     "New Orleans",      "LA", 29.9432, -90.0679,  3,  "Famous 1970 shows"],
+  ["Municipal Auditorium",          "New Orleans",      "LA", 29.9511, -90.0715,  6,  "NOLA shows"],
+  ["University of Florida",         "Gainesville",      "FL", 29.6516, -82.3248,  3,  "Florida campus"],
+  ["Sportatorium",                  "Pembroke Pines",   "FL", 25.9914, -80.2214,  6,  "Miami area"],
+  ["Tallahassee-Leon County Civic Center","Tallahassee","FL", 30.4383, -84.2807,  4,  "Florida panhandle"],
+  ["Miami Arena",                   "Miami",            "FL", 25.7759, -80.1965,  6,  "Large indoor arena; 1988-1994"],
+  ["Curtis Hixon Convention Hall",  "Tampa",            "FL", 27.9453, -82.4583,  4,  "Downtown Tampa; 1973 and 1978; now demolished"],
+  ["Orlando Arena",                 "Orlando",          "FL", 28.5391, -81.3833,  4,  "Now Amway Center; 1991 and 1994"],
+  ["Tampa Stadium",                 "Tampa",            "FL", 27.9701, -82.4934,  1,  "April 7, 1995 - final Florida show; ~50,000 capacity; now demolished"],
+  ["Jai-Alai Fronton",              "Miami",            "FL", 25.7789, -80.2133,  3,  "Exotic Miami venue; 1974 and 1978"],
+  ["Dean E. Smith Center",          "Chapel Hill",      "NC", 35.9049, -79.0469,  2,  "The Dean Dome at UNC; March 1993"],
+  ["Greensboro Coliseum",           "Greensboro",       "NC", 36.0726, -79.8094,  2,  "March 31 - April 1, 1991"],
+  ["Carter-Finley Stadium",         "Raleigh",          "NC", 35.8031, -78.7225,  1,  "July 10, 1990; ~35,000 fans; their only Raleigh show"],
+  ["Merriweather Post Pavilion",    "Columbia",         "MD", 39.2259, -76.8555,  6,  "Maryland summer amphitheatre between DC and Baltimore; 1983-1985"],
+  ["Roosevelt Stadium",             "Jersey City",      "NJ", 40.7178, -74.0431,  6,  "Outdoor stadium; Aug 6, 1974 is legendary; now demolished"],
+  ["Giants Stadium",                "E. Rutherford",    "NJ", 40.8136, -74.0742, 14,  "Major summer outdoor stop 1978-1995; 1987/1989/1991 runs on box sets"],
+  ["Cumberland County Civic Center","Portland",         "ME", 43.6579, -70.2553,  8,  "Key New England stop 1979-1986; now Cross Insurance Arena"],
+  ["Tennessee Theater",             "Knoxville",        "TN", 35.9611, -83.9195,  3,  "Historic Knoxville venue"],
+  ["Municipal Auditorium",          "Nashville",        "TN", 36.1627, -86.7816,  4,  "Nashville"],
+  ["Roberts Civic Center",          "Memphis",          "TN", 35.1495, -90.0490,  4,  "Memphis"],
+  ["Von Braun Civic Center",        "Huntsville",       "AL", 34.7298, -86.5861,  3,  "Alabama arena"],
+
+  // ---- NORTHEAST ----
+  ["Madison Square Garden",         "New York",         "NY", 40.7505, -74.0034, 52,  "The Garden - many legendary shows"],
+  ["Nassau Veterans Memorial Coliseum","Uniondale",     "NY", 40.7221, -73.5905, 35,  "Long Island, spring/fall regular stop"],
+  ["Barton Hall, Cornell",          "Ithaca",           "NY", 42.4440, -76.4809,  4,  "May 8, 1977 - often called best show ever"],
+  ["Capitol Theatre",               "Port Chester",     "NY", 41.0096, -73.6768, 30,  "Intimate NY venue, 1970-1971 residency"],
+  ["Saratoga Perf. Arts Center",    "Saratoga Springs", "NY", 43.0790, -73.7926, 15,  "SPAC, summer outdoor venue"],
+  ["Broome County Arena",           "Binghamton",       "NY", 42.0965, -75.9179,  5,  "Upstate New York"],
+  ["Onondaga County War Memorial",  "Syracuse",         "NY", 43.0481, -76.1474,  6,  "Syracuse arena"],
+  ["Memorial Auditorium",           "Rochester",        "NY", 43.1566, -77.6088,  6,  "Rochester, NY"],
+  ["Knickerbocker Arena",           "Albany",           "NY", 42.6526, -73.7563,  8,  "Capital Region, NY"],
+  ["Palladium",                     "New York",         "NY", 40.7305, -73.9890,  6,  "East 14th St, mid-70s shows"],
+  ["Academy of Music",              "New York",         "NY", 40.7363, -73.9892, 10,  "1971-1973 NYC shows"],
+  ["Fillmore East",                 "New York",         "NY", 40.7270, -73.9840, 20,  "Closed 1971, many legendary shows"],
+  ["Radio City Music Hall",         "New York",         "NY", 40.7599, -73.9799,  3,  "Iconic NYC venue"],
+  ["RFK Stadium",                   "Washington",       "DC", 38.8921, -76.9719,  8,  "Large DC stadium shows"],
+  ["The Spectrum",                  "Philadelphia",     "PA", 39.9012, -75.1719, 40,  "Philly arena, regular tour stop"],
+  ["Pittsburgh Civic Arena",        "Pittsburgh",       "PA", 40.4389, -79.9931, 12,  "The Igloo, Pittsburgh"],
+  ["Boston Garden",                 "Boston",           "MA", 42.3661, -71.0621, 26,  "Historic Boston arena"],
+  ["Music Hall",                    "Boston",           "MA", 42.3554, -71.0601,  6,  "Smaller Boston venue"],
+  ["Springfield Civic Center",      "Springfield",      "MA", 42.1015, -72.5898,  8,  "Western Massachusetts"],
+  ["Cape Cod Coliseum",             "South Yarmouth",   "MA", 41.6523, -70.2043,  5,  "Summer Cape Cod venue"],
+  ["Tanglewood",                    "Lenox",            "MA", 42.3553, -73.2742,  2,  "Boston Symphony summer home"],
+  ["Providence Civic Center",       "Providence",       "RI", 41.8218, -71.4165, 12,  "Rhode Island arena"],
+  ["Hartford Civic Center",         "Hartford",         "CT", 41.7637, -72.6851, 16,  "Connecticut arena"],
+  ["New Haven Coliseum",            "New Haven",        "CT", 41.3083, -72.9252,  8,  "Yale-area arena"],
+  ["Brendan Byrne Arena",           "E. Rutherford",    "NJ", 40.8132, -74.0693, 28,  "Meadowlands, NJ - now Izod Center"],
+  ["Convention Hall",               "Asbury Park",      "NJ", 40.2204, -74.0121,  5,  "Jersey Shore venue"],
+  ["Princeton University",          "Princeton",        "NJ", 40.3431, -74.6514,  3,  "McCarter Theatre / Dillon Gym"],
+  ["University of New Hampshire",   "Durham",           "NH", 43.1363, -70.9361,  3,  "New England college stop"],
+  ["Burlington Civic Center",       "Burlington",       "VT", 44.4759, -73.2121,  5,  "Vermont shows"],
+
+  // ---- CANADA ----
+  ["Maple Leaf Gardens",            "Toronto",          "ON, Canada", 43.6629, -79.3797, 12, "Iconic Canadian hockey arena"],
+  ["Montreal Forum",                "Montreal",         "QC, Canada", 45.4972, -73.5808,  8, "The Forum"],
+  ["Pacific Coliseum",              "Vancouver",        "BC, Canada", 49.2760,-123.0340,  8, "Vancouver arena"],
+  ["Ottawa Civic Centre",           "Ottawa",           "ON, Canada", 45.4215, -75.6972,  4, "Canadian capital"],
+  ["Halifax Metro Centre",          "Halifax",          "NS, Canada", 44.6488, -63.5752,  2, "Maritime Canada"],
+  ["McMahon Stadium",               "Calgary",          "AB, Canada", 51.0519,-114.1306,  1, "July 4, 1970 - Festival Express train tour with Janis Joplin & The Band"],
+
+  // ---- EUROPE ----
+  ["Wembley Empire Pool",           "London",           "England", 51.5560,  -0.2796,  6, "UK shows 1972, 1974, 1981"],
+  ["Alexandra Palace",              "London",           "England", 51.5908,  -0.1220,  3, "North London venue"],
+  ["Empire Theatre",                "Liverpool",        "England", 53.4084,  -2.9916,  2, "1972 European tour"],
+  ["Bickershaw Festival",           "Wigan",            "England", 53.5388,  -2.6302,  1, "May 1972, massive UK festival"],
+  ["Lyceum Theatre",                "London",           "England", 51.5117,  -0.1172,  3, "1972 & 1976 UK shows"],
+  ["Tivoli Garden",                 "Copenhagen",       "Denmark",  55.6736,  12.5681,  2, "1972 European tour"],
+  ["Rheinhalle",                    "Dusseldorf",       "Germany",  51.2317,   6.7833,  2, "1972 European tour"],
+  ["Beat Club",                     "Bremen",           "Germany",  53.0793,   8.8017,  1, "German TV appearance, 1972"],
+  ["Musikhalle",                    "Hamburg",          "Germany",  53.5608,   9.9900,  2, "1972 European tour"],
+  ["Olympiahalle",                  "Munich",           "Germany",  48.1734,  11.5461,  2, "German arena"],
+  ["Salle Vallier",                 "Marseille",        "France",   43.2965,   5.3698,  1, "1972 France"],
+  ["Theatre des Champs-Elysees",    "Paris",            "France",   48.8664,   2.3108,  3, "1972 & 1974 Paris shows"],
+  ["Casino de Montreux",            "Montreux",         "Switzerland", 46.4312, 6.9107, 2, "Swiss shows"],
+  ["Jahrhunderthalle",              "Frankfurt",        "Germany",  50.1109,   8.6821,  2, "Frankfurt, 1972"],
+  ["Concertgebouw",                 "Amsterdam",        "Netherlands", 52.3568, 4.8784, 2, "Amsterdam, 1972"],
+  ["KB Hallen",                     "Copenhagen",       "Denmark",  55.6600,  12.5500,  1, "Danish venue"],
+  ["Newcastle City Hall",           "Newcastle",        "England",  54.9758,  -1.6134,  1, "April 11, 1972 - Europe '72 tour"],
+  ["Olympia Theatre",               "Paris",            "France",   48.8718,   2.3304,  2, "May 3-4, 1972 - legendary Paris music hall"],
+  ["De Doelen",                     "Rotterdam",        "Netherlands", 51.9226, 4.4695, 1, "May 11, 1972 - Europe '72 Vol. 15"],
+  ["Stakladen, Aarhus University",  "Aarhus",           "Denmark",  56.1692,  10.2008,  1, "April 16, 1972 - intimate student canteen show"],
+  ["Radio Luxembourg",              "Luxembourg City",  "Luxembourg", 49.6116, 6.1319, 1, "May 16, 1972 - radio broadcast"],
+  ["Playhouse Theatre",             "Edinburgh",        "Scotland",  55.9537,  -3.1904,  1, "Sept 30, 1981"],
+  ["Rainbow Theatre",               "London",           "England",   51.5586,  -0.1051,  4, "Oct 2-6, 1981 - iconic Finsbury Park venue; multiple nights"],
+  ["Melkweg",                       "Amsterdam",        "Netherlands", 52.3644, 4.8818, 2, "Oct 15-16, 1981 - legendary small club ('The Milk Way')"],
+  ["Palau dels Esports",            "Barcelona",        "Spain",     41.3778,   2.1459,  1, "Oct 19, 1981 - their only Spain show"],
+  ["Walter Kobel Halle",            "Russelsheim",      "Germany",   49.9933,   8.4153,  1, "Oct 13, 1981"],
+  ["Johanneshov Isstadion",         "Stockholm",        "Sweden",    59.2998,  18.0794,  1, "Oct 13, 1990"],
+  ["Grugahalle",                    "Essen",            "Germany",   51.4432,   7.0137,  1, "Oct 17, 1990"],
+  ["Internationales Congress Centrum","Berlin",         "Germany",   52.5071,  13.2829,  2, "Oct 19-20, 1990"],
+  ["Festhalle",                     "Frankfurt",        "Germany",   50.1086,   8.6479,  1, "Oct 22, 1990"],
+  ["Sporthalle",                    "Hamburg",          "Germany",   53.5711,  10.0350,  1, "Oct 24, 1990"],
+  ["Zenith",                        "Paris",            "France",    48.8940,   2.3943,  2, "Oct 27-28, 1990"],
+
+  // ---- EGYPT ----
+  ["Sound & Light Theatre, Giza",   "Giza",             "Egypt",    29.9792,  31.1342,  3, "Sept 1978 - 3 legendary shows at the Pyramids"],
+];
+
+// =============================================================================
+// VENUE ERA LOOKUP  { "name|city": [firstYear, lastYear] }
+// =============================================================================
+const venueEra = {
+  "Fillmore Auditorium|San Francisco":[1965,1969],"Fillmore West|San Francisco":[1968,1971],
+  "Winterland Ballroom|San Francisco":[1966,1978],"Avalon Ballroom|San Francisco":[1966,1969],
+  "Carousel Ballroom|San Francisco":[1968,1969],"Cow Palace|Daly City":[1966,1989],
+  "Greek Theatre|Berkeley":[1981,1993],"Oakland-Alameda County Coliseum|Oakland":[1987,1993],
+  "Henry J. Kaiser Auditorium|Oakland":[1975,1994],"Frost Amphitheater|Stanford":[1982,1994],
+  "Shoreline Amphitheatre|Mountain View":[1987,1995],"Cal Expo Amphitheatre|Sacramento":[1985,1995],
+  "UC Davis|Davis":[1969,1971],"Ventura County Fairgrounds|Ventura":[1967,1972],
+  "Hollywood Bowl|Los Angeles":[1967,1976],"Shrine Auditorium|Los Angeles":[1968,1971],
+  "The Forum|Inglewood":[1971,1991],"Del Mar Fairgrounds|Del Mar":[1982,1992],
+  "Community Concourse|San Diego":[1971,1981],"Pauley Ballroom|Berkeley":[1966,1970],
+  "Eagles Auditorium|San Francisco":[1966,1968],"Stanford University Frost|Palo Alto":[1967,1972],
+  "UC Santa Barbara|Isla Vista":[1967,1977],"Long Beach Arena|Long Beach":[1971,1991],
+  "Santa Barbara County Bowl|Santa Barbara":[1969,1984],"Swing Auditorium|San Bernardino":[1968,1993],
+  "Selland Arena|Fresno":[1974,1989],"Memorial Auditorium|Sacramento":[1967,1988],
+  "The Warfield|San Francisco":[1980,1984],"Bill Graham Civic Auditorium|San Francisco":[1983,1989],
+  "Irvine Meadows Amphitheatre|Irvine":[1983,1989],"Glen Helen Regional Park|Devore":[1982,1982],
+  "UC Irvine|Irvine":[1968,1971],"Royce Hall, UCLA|Los Angeles":[1971,1973],
+  "Autzen Stadium|Eugene":[1982,1993],"Memorial Coliseum|Portland":[1970,1994],
+  "McDonald Theatre|Eugene":[1968,1982],"Seattle Center Coliseum|Seattle":[1969,1993],
+  "Paramount Theatre|Seattle":[1972,1984],"Spokane Coliseum|Spokane":[1972,1982],
+  "McArthur Court|Eugene":[1969,1981],"Silva Hall, Hult Center|Eugene":[1983,1984],
+  "Harrah's at Lake Tahoe|Stateline":[1973,1986],"Lawlor Events Center|Reno":[1977,1993],
+  "Thomas & Mack Center|Las Vegas":[1987,1993],"Red Rocks Amphitheatre|Morrison":[1971,1987],
+  "McNichols Sports Arena|Denver":[1978,1994],"Folsom Field|Boulder":[1982,1995],
+  "Rainbow Music Hall|Denver":[1981,1983],"University Activity Center|Tempe":[1971,1992],
+  "McKale Center|Tucson":[1970,1992],"Tingley Coliseum|Albuquerque":[1970,1983],
+  "Manor Downs|Manor":[1981,1982],"The Summit|Houston":[1978,1988],
+  "Hofheinz Pavilion|Houston":[1972,1977],"Reunion Arena|Dallas":[1988,1988],
+  "Starlight Theatre|Kansas City":[1982,1985],"Sandstone Amphitheater|Bonner Springs":[1990,1991],
+  "Alpine Valley Music Theatre|East Troy":[1984,1994],"Soldier Field|Chicago":[1994,1995],
+  "Chicago Stadium|Chicago":[1971,1994],"Arie Crown Theater|Chicago":[1972,1982],
+  "Auditorium Theatre|Chicago":[1970,1979],"Paramount Theatre|Aurora":[1971,1974],
+  "Mississippi River Festival|Edwardsville":[1969,1972],"Kiel Auditorium|St. Louis":[1971,1983],
+  "Busch Memorial Center|St. Louis":[1971,1973],"Market Square Arena|Indianapolis":[1974,1993],
+  "Roberts Stadium|Evansville":[1970,1974],"Riverfront Coliseum|Cincinnati":[1976,1993],
+  "Richfield Coliseum|Richfield":[1977,1991],"Public Auditorium|Cleveland":[1971,1981],
+  "Cobo Arena|Detroit":[1970,1983],"Pontiac Silverdome|Pontiac":[1978,1987],
+  "Wings Stadium|Kalamazoo":[1974,1986],"Crisler Arena|Ann Arbor":[1971,1982],
+  "Assembly Hall|Bloomington":[1972,1989],"Milwaukee Auditorium|Milwaukee":[1970,1985],
+  "Met Center|Bloomington":[1972,1990],"Kemper Arena|Kansas City":[1974,1991],
+  "Civic Center Music Hall|Oklahoma City":[1974,1982],"Lloyd Noble Center|Norman":[1978,1983],
+  "Moody Coliseum|Dallas":[1972,1982],"Sam Houston Coliseum|Houston":[1971,1981],
+  "Palmer Auditorium|Austin":[1972,1984],"Louisiana State University|Baton Rouge":[1971,1978],
+  "World Music Theatre|Tinley Park":[1990,1990],"Freedom Hall|Louisville":[1974,1993],
+  "Rupp Arena|Lexington":[1978,1978],"Blossom Music Center|Cuyahoga Falls":[1984,1985],
+  "Buckeye Lake Music Center|Hebron":[1988,1994],"Riverbend Music Center|Cincinnati":[1985,1986],
+  "Pine Knob Music Theatre|Clarkston":[1980,1991],"Deer Creek Music Center|Noblesville":[1992,1995],
+  "Fox Theatre|Atlanta":[1977,1985],"Omni Coliseum|Atlanta":[1973,1993],
+  "Auditorium Theatre|Atlanta":[1973,1979],"Charlotte Coliseum|Charlotte":[1985,1993],
+  "Hampton Coliseum|Hampton":[1977,1995],"Scope Arena|Norfolk":[1977,1988],
+  "Capital Centre|Landover":[1973,1994],"Baltimore Civic Center|Baltimore":[1971,1983],
+  "Warehouse|New Orleans":[1970,1970],"Municipal Auditorium|New Orleans":[1970,1981],
+  "University of Florida|Gainesville":[1969,1973],"Sportatorium|Pembroke Pines":[1977,1987],
+  "Tallahassee-Leon County Civic Center|Tallahassee":[1978,1993],
+  "Miami Arena|Miami":[1988,1994],"Curtis Hixon Convention Hall|Tampa":[1973,1978],
+  "Orlando Arena|Orlando":[1991,1994],"Tampa Stadium|Tampa":[1995,1995],
+  "Jai-Alai Fronton|Miami":[1974,1978],"Dean E. Smith Center|Chapel Hill":[1993,1993],
+  "Greensboro Coliseum|Greensboro":[1991,1991],"Carter-Finley Stadium|Raleigh":[1990,1990],
+  "Merriweather Post Pavilion|Columbia":[1983,1985],"Roosevelt Stadium|Jersey City":[1973,1976],
+  "Giants Stadium|E. Rutherford":[1978,1995],"Cumberland County Civic Center|Portland":[1979,1986],
+  "Tennessee Theater|Knoxville":[1980,1984],"Municipal Auditorium|Nashville":[1974,1982],
+  "Roberts Civic Center|Memphis":[1974,1982],"Von Braun Civic Center|Huntsville":[1974,1984],
+  "Madison Square Garden|New York":[1970,1995],"Nassau Veterans Memorial Coliseum|Uniondale":[1973,1994],
+  "Barton Hall, Cornell|Ithaca":[1977,1977],"Capitol Theatre|Port Chester":[1970,1971],
+  "Saratoga Perf. Arts Center|Saratoga Springs":[1983,1993],"Broome County Arena|Binghamton":[1978,1990],
+  "Onondaga County War Memorial|Syracuse":[1979,1989],"Memorial Auditorium|Rochester":[1979,1990],
+  "Knickerbocker Arena|Albany":[1990,1993],"Palladium|New York":[1975,1976],
+  "Academy of Music|New York":[1971,1973],"Fillmore East|New York":[1969,1971],
+  "Radio City Music Hall|New York":[1980,1980],"RFK Stadium|Washington":[1973,1994],
+  "The Spectrum|Philadelphia":[1971,1993],"Pittsburgh Civic Arena|Pittsburgh":[1971,1993],
+  "Boston Garden|Boston":[1971,1994],"Music Hall|Boston":[1971,1975],
+  "Springfield Civic Center|Springfield":[1979,1991],"Cape Cod Coliseum|South Yarmouth":[1974,1980],
+  "Tanglewood|Lenox":[1970,1982],"Providence Civic Center|Providence":[1977,1991],
+  "Hartford Civic Center|Hartford":[1977,1993],"New Haven Coliseum|New Haven":[1977,1992],
+  "Brendan Byrne Arena|E. Rutherford":[1984,1994],"Convention Hall|Asbury Park":[1974,1982],
+  "Princeton University|Princeton":[1970,1973],"University of New Hampshire|Durham":[1970,1977],
+  "Burlington Civic Center|Burlington":[1984,1993],
+  "Maple Leaf Gardens|Toronto":[1970,1984],"Montreal Forum|Montreal":[1970,1984],
+  "Pacific Coliseum|Vancouver":[1970,1984],"Ottawa Civic Centre|Ottawa":[1974,1981],
+  "Halifax Metro Centre|Halifax":[1970,1980],"McMahon Stadium|Calgary":[1970,1970],
+  "Wembley Empire Pool|London":[1972,1981],"Alexandra Palace|London":[1972,1974],
+  "Empire Theatre|Liverpool":[1972,1972],"Bickershaw Festival|Wigan":[1972,1972],
+  "Lyceum Theatre|London":[1972,1976],"Tivoli Garden|Copenhagen":[1972,1972],
+  "Rheinhalle|Dusseldorf":[1972,1972],"Beat Club|Bremen":[1972,1972],
+  "Musikhalle|Hamburg":[1972,1972],"Olympiahalle|Munich":[1972,1981],
+  "Salle Vallier|Marseille":[1972,1972],"Theatre des Champs-Elysees|Paris":[1972,1974],
+  "Casino de Montreux|Montreux":[1972,1981],"Jahrhunderthalle|Frankfurt":[1972,1974],
+  "Concertgebouw|Amsterdam":[1972,1981],"KB Hallen|Copenhagen":[1972,1981],
+  "Newcastle City Hall|Newcastle":[1972,1972],"Olympia Theatre|Paris":[1972,1972],
+  "De Doelen|Rotterdam":[1972,1972],"Stakladen, Aarhus University|Aarhus":[1972,1972],
+  "Radio Luxembourg|Luxembourg City":[1972,1972],"Playhouse Theatre|Edinburgh":[1981,1981],
+  "Rainbow Theatre|London":[1981,1981],"Melkweg|Amsterdam":[1981,1981],
+  "Palau dels Esports|Barcelona":[1981,1981],"Walter Kobel Halle|Russelsheim":[1981,1981],
+  "Johanneshov Isstadion|Stockholm":[1990,1990],"Grugahalle|Essen":[1990,1990],
+  "Internationales Congress Centrum|Berlin":[1990,1990],"Festhalle|Frankfurt":[1990,1990],
+  "Sporthalle|Hamburg":[1990,1990],"Zenith|Paris":[1990,1990],
+  "Sound & Light Theatre, Giza|Giza":[1978,1978],
+};
+
+// =============================================================================
+// SONG DATA
+// gap: { days, fromDate, toDate } - longest gap between any two consecutive plays
+// =============================================================================
+const songs = [
+  { name:"Me and My Uncle",        plays:618, debut:1966, end:1995,
+    first:{ date:"Jan 1966",  venue:"Unknown Club",       city:"San Jose, CA" },
+    last: { date:"Jul 9, 1995", venue:"Soldier Field",    city:"Chicago, IL" },
+    gap:  { days:62, fromDate:"(short break)", toDate:"", note:"No major gaps - played almost every tour" } },
+
+  { name:"Playing in the Band",    plays:519, debut:1971, end:1995,
+    first:{ date:"Feb 18, 1971", venue:"Capitol Theatre",   city:"Port Chester, NY" },
+    last: { date:"Jul 9, 1995",  venue:"Soldier Field",     city:"Chicago, IL" },
+    gap:  { days:252, fromDate:"Feb 1985", toDate:"Oct 1985", note:"~8 months off" } },
+
+  { name:"Sugar Magnolia",         plays:528, debut:1970, end:1995,
+    first:{ date:"Sep 14, 1970", venue:"Fillmore West",    city:"San Francisco, CA" },
+    last: { date:"Jul 9, 1995",  venue:"Soldier Field",    city:"Chicago, IL" },
+    gap:  { days:180, fromDate:"(short breaks)", toDate:"", note:"Final encore at the last show ever" } },
+
+  { name:"Truckin'",               plays:519, debut:1970, end:1995,
+    first:{ date:"Oct 19, 1970", venue:"University of Cincinnati", city:"Cincinnati, OH" },
+    last: { date:"Jul 2, 1995",  venue:"Deer Creek Music Center",  city:"Noblesville, IN" },
+    gap:  { days:390, fromDate:"Oct 1974", toDate:"Nov 1975", note:"Hiatus period gap" } },
+
+  { name:"Casey Jones",            plays:447, debut:1970, end:1995,
+    first:{ date:"Feb 2, 1970",  venue:"Fillmore East",   city:"New York, NY" },
+    last: { date:"Jun 22, 1995", venue:"Knickerbocker Arena", city:"Albany, NY" },
+    gap:  { days:295, fromDate:"(periodic breaks)", toDate:"", note:"No single dominant gap" } },
+
+  { name:"Friend of the Devil",    plays:467, debut:1970, end:1994,
+    first:{ date:"Mar 11, 1970", venue:"Family Dog at the Great Highway", city:"San Francisco, CA" },
+    last: { date:"May 22, 1994", venue:"Cal Expo Amphitheatre", city:"Sacramento, CA" },
+    gap:  { days:561, fromDate:"Apr 1983", toDate:"Oct 1984", note:"~18 months off in the early 80s" } },
+
+  { name:"Dark Star",              plays:197, debut:1968, end:1993,
+    first:{ date:"Jan 17, 1968", venue:"Eureka Memorial Auditorium", city:"Eureka, CA" },
+    last: { date:"Mar 26, 1993", venue:"Knickerbocker Arena", city:"Albany, NY" },
+    gap:  { days:1224, fromDate:"Oct 20, 1974", toDate:"Feb 26, 1978",
+            note:"Famous 3.4-year gap during the band's hiatus and comeback period" } },
+
+  { name:"Jack Straw",             plays:431, debut:1971, end:1995,
+    first:{ date:"Sep 19, 1971", venue:"Fillmore West",   city:"San Francisco, CA" },
+    last: { date:"Jul 8, 1995",  venue:"Soldier Field",   city:"Chicago, IL" },
+    gap:  { days:240, fromDate:"(occasional breaks)", toDate:"", note:"Steady tour staple with small gaps" } },
+
+  { name:"Scarlet Begonias",       plays:313, debut:1974, end:1995,
+    first:{ date:"Jun 22, 1974", venue:"UC Santa Barbara", city:"Isla Vista, CA" },
+    last: { date:"Jul 9, 1995",  venue:"Soldier Field",    city:"Chicago, IL" },
+    gap:  { days:365, fromDate:"Oct 1974", toDate:"Jun 1976", note:"Gap during hiatus; came back strong in 1976" } },
+
+  { name:"Fire on the Mountain",   plays:314, debut:1977, end:1995,
+    first:{ date:"Mar 18, 1977", venue:"Winterland Ballroom", city:"San Francisco, CA" },
+    last: { date:"Jul 2, 1995",  venue:"Deer Creek Music Center", city:"Noblesville, IN" },
+    gap:  { days:420, fromDate:"(occasional breaks)", toDate:"", note:"Often paired with Scarlet Begonias" } },
+
+  { name:"Estimated Prophet",      plays:378, debut:1977, end:1995,
+    first:{ date:"Mar 18, 1977", venue:"Winterland Ballroom", city:"San Francisco, CA" },
+    last: { date:"Jul 9, 1995",  venue:"Soldier Field",   city:"Chicago, IL" },
+    gap:  { days:280, fromDate:"(small breaks)", toDate:"", note:"Weir signature song, rarely absent long" } },
+
+  { name:"Terrapin Station",       plays:384, debut:1977, end:1995,
+    first:{ date:"Feb 26, 1977", venue:"Swing Auditorium", city:"San Bernardino, CA" },
+    last: { date:"Jul 8, 1995",  venue:"Soldier Field",   city:"Chicago, IL" },
+    gap:  { days:310, fromDate:"(small breaks)", toDate:"", note:"Suite-length centerpiece from 1977 album" } },
+
+  { name:"Franklin's Tower",       plays:433, debut:1975, end:1995,
+    first:{ date:"Jun 17, 1975", venue:"Kezar Stadium",   city:"San Francisco, CA" },
+    last: { date:"Jul 9, 1995",  venue:"Soldier Field",   city:"Chicago, IL" },
+    gap:  { days:365, fromDate:"Oct 1974", toDate:"Jun 1975", note:"Debuted at the legendary 1975 comeback shows" } },
+
+  { name:"The Music Never Stopped",plays:427, debut:1975, end:1995,
+    first:{ date:"Jun 17, 1975", venue:"Kezar Stadium",   city:"San Francisco, CA" },
+    last: { date:"Jul 8, 1995",  venue:"Soldier Field",   city:"Chicago, IL" },
+    gap:  { days:290, fromDate:"(periodic rests)", toDate:"", note:"Weir crowd-pleaser introduced at comeback shows" } },
+
+  { name:"Shakedown Street",       plays:393, debut:1978, end:1995,
+    first:{ date:"Nov 24, 1978", venue:"Capitol Theatre",  city:"Passaic, NJ" },
+    last: { date:"Jul 7, 1995",  venue:"Soldier Field",   city:"Chicago, IL" },
+    gap:  { days:350, fromDate:"(occasional rests)", toDate:"", note:"Title track from 1978 album" } },
+
+  { name:"Eyes of the World",      plays:351, debut:1973, end:1995,
+    first:{ date:"Feb 9, 1973",  venue:"Roscoe Maples Pavilion", city:"Stanford, CA" },
+    last: { date:"Jul 2, 1995",  venue:"Deer Creek Music Center", city:"Noblesville, IN" },
+    gap:  { days:425, fromDate:"Nov 1974", toDate:"Jan 1976", note:"From Wake of the Flood; hiatus gap" } },
+
+  { name:"China Cat Sunflower",    plays:503, debut:1967, end:1995,
+    first:{ date:"Jan 8, 1967",  venue:"Avalon Ballroom",  city:"San Francisco, CA" },
+    last: { date:"Jul 9, 1995",  venue:"Soldier Field",    city:"Chicago, IL" },
+    gap:  { days:405, fromDate:"Nov 1974", toDate:"Jun 1976", note:"Nearly always segued into I Know You Rider" } },
+
+  { name:"I Know You Rider",       plays:490, debut:1969, end:1995,
+    first:{ date:"Feb 14, 1969", venue:"Fillmore West",    city:"San Francisco, CA" },
+    last: { date:"Jul 9, 1995",  venue:"Soldier Field",    city:"Chicago, IL" },
+    gap:  { days:405, fromDate:"Nov 1974", toDate:"Jun 1976", note:"Traditional; almost always follows China Cat" } },
+
+  { name:"Uncle John's Band",      plays:450, debut:1969, end:1995,
+    first:{ date:"Apr 5, 1969",  venue:"Fillmore West",    city:"San Francisco, CA" },
+    last: { date:"Jul 9, 1995",  venue:"Soldier Field",    city:"Chicago, IL" },
+    gap:  { days:510, fromDate:"Nov 1974", toDate:"Apr 1976", note:"Garcia/Hunter classic; hiatus gap" } },
+
+  { name:"Bertha",                 plays:364, debut:1971, end:1995,
+    first:{ date:"Feb 18, 1971", venue:"Capitol Theatre",   city:"Port Chester, NY" },
+    last: { date:"Jul 9, 1995",  venue:"Soldier Field",    city:"Chicago, IL" },
+    gap:  { days:330, fromDate:"(occasional rests)", toDate:"", note:"Reliable show-opener through the decades" } },
+
+  { name:"Deal",                   plays:335, debut:1971, end:1995,
+    first:{ date:"Feb 18, 1971", venue:"Capitol Theatre",   city:"Port Chester, NY" },
+    last: { date:"Jul 9, 1995",  venue:"Soldier Field",    city:"Chicago, IL" },
+    gap:  { days:280, fromDate:"(small gaps)", toDate:"", note:"Garcia tune; rare show without it in later years" } },
+
+  { name:"Mississippi Half-Step",  plays:280, debut:1972, end:1995,
+    first:{ date:"Jun 18, 1972", venue:"Hollywood Bowl",   city:"Los Angeles, CA" },
+    last: { date:"Jul 8, 1995",  venue:"Soldier Field",    city:"Chicago, IL" },
+    gap:  { days:590, fromDate:"Nov 1974", toDate:"Aug 1976", note:"From Europe '72; returned after hiatus" } },
+
+  { name:"Wharf Rat",              plays:330, debut:1971, end:1995,
+    first:{ date:"Apr 29, 1971", venue:"Fillmore East",    city:"New York, NY" },
+    last: { date:"Jul 8, 1995",  venue:"Soldier Field",    city:"Chicago, IL" },
+    gap:  { days:480, fromDate:"Nov 1974", toDate:"Mar 1976", note:"Emotional second-set anchor" } },
+
+  { name:"Brown Eyed Women",       plays:346, debut:1972, end:1995,
+    first:{ date:"Jun 18, 1972", venue:"Hollywood Bowl",   city:"Los Angeles, CA" },
+    last: { date:"Jul 2, 1995",  venue:"Deer Creek Music Center", city:"Noblesville, IN" },
+    gap:  { days:420, fromDate:"Nov 1974", toDate:"Feb 1976", note:"Debut at the Hollywood Bowl; Europe '72 era" } },
+
+  { name:"Greatest Story Ever Told",plays:352, debut:1971, end:1995,
+    first:{ date:"May 2, 1971",  venue:"Fillmore West",    city:"San Francisco, CA" },
+    last: { date:"Jul 8, 1995",  venue:"Soldier Field",    city:"Chicago, IL" },
+    gap:  { days:350, fromDate:"(periodic rests)", toDate:"", note:"Weir/Hart/McKernan composition" } },
+
+  { name:"Samson and Delilah",     plays:342, debut:1977, end:1995,
+    first:{ date:"Apr 22, 1977", venue:"Soldiers & Sailors Memorial Hall", city:"Pittsburgh, PA" },
+    last: { date:"Jul 9, 1995",  venue:"Soldier Field",   city:"Chicago, IL" },
+    gap:  { days:310, fromDate:"(small gaps)", toDate:"", note:"Weir's powerful traditional gospel arrangement" } },
+
+  { name:"Touch of Grey",          plays:247, debut:1982, end:1995,
+    first:{ date:"Sep 15, 1982", venue:"Greek Theatre",   city:"Berkeley, CA" },
+    last: { date:"Jul 9, 1995",  venue:"Soldier Field",   city:"Chicago, IL" },
+    gap:  { days:420, fromDate:"Oct 1982", toDate:"Dec 1983", note:"MTV hit (1987) that introduced a new generation; debuted 5 years before the video" } },
+
+  { name:"Throwing Stones",        plays:281, debut:1982, end:1995,
+    first:{ date:"Sep 15, 1982", venue:"Greek Theatre",   city:"Berkeley, CA" },
+    last: { date:"Jul 9, 1995",  venue:"Soldier Field",   city:"Chicago, IL" },
+    gap:  { days:290, fromDate:"(small gaps)", toDate:"", note:"Weir/Barlow protest anthem of the 1980s" } },
+
+  { name:"Althea",                 plays:274, debut:1979, end:1995,
+    first:{ date:"Aug 4, 1979",  venue:"Oakland-Alameda Coliseum", city:"Oakland, CA" },
+    last: { date:"Jul 8, 1995",  venue:"Soldier Field",   city:"Chicago, IL" },
+    gap:  { days:350, fromDate:"(occasional rests)", toDate:"", note:"Garcia signature; from Go to Heaven (1980)" } },
+
+  { name:"St. Stephen",            plays:189, debut:1968, end:1995,
+    first:{ date:"Apr 28, 1968", venue:"Carousel Ballroom", city:"San Francisco, CA" },
+    last: { date:"Jul 9, 1995",  venue:"Soldier Field",   city:"Chicago, IL" },
+    gap:  { days:2909, fromDate:"Oct 21, 1983", toDate:"Oct 8, 1991",
+            note:"Nearly 8 years between plays - then a triumphant return at Hampton in 1991" } },
+
+  { name:"He's Gone",              plays:246, debut:1972, end:1995,
+    first:{ date:"Jun 18, 1972", venue:"Hollywood Bowl",  city:"Los Angeles, CA" },
+    last: { date:"Jul 8, 1995",  venue:"Soldier Field",  city:"Chicago, IL" },
+    gap:  { days:490, fromDate:"Nov 1974", toDate:"Mar 1976", note:"Written after Pigpen's departure; often emotional" } },
+
+  { name:"Tennessee Jed",          plays:277, debut:1971, end:1994,
+    first:{ date:"Jan 21, 1971", venue:"Family Dog at the Great Highway", city:"San Francisco, CA" },
+    last: { date:"Jun 12, 1994", venue:"Shoreline Amphitheatre", city:"Mountain View, CA" },
+    gap:  { days:500, fromDate:"Nov 1974", toDate:"Apr 1976", note:"Country-flavored Garcia/Hunter tune" } },
+
+  { name:"Cumberland Blues",       plays:281, debut:1969, end:1994,
+    first:{ date:"Jul 16, 1969", venue:"Fillmore West",   city:"San Francisco, CA" },
+    last: { date:"Sep 18, 1994", venue:"Boston Garden",   city:"Boston, MA" },
+    gap:  { days:520, fromDate:"Nov 1974", toDate:"Jun 1976", note:"Bluegrass-influenced Garcia/Lesh/Hunter" } },
+
+  { name:"Dire Wolf",              plays:210, debut:1969, end:1994,
+    first:{ date:"Nov 2, 1969",  venue:"Fillmore Auditorium", city:"San Francisco, CA" },
+    last: { date:"Sep 21, 1994", venue:"Boston Garden",   city:"Boston, MA" },
+    gap:  { days:600, fromDate:"Nov 1974", toDate:"Jul 1976", note:"Acoustic-era fan favorite" } },
+
+  { name:"El Paso",                plays:286, debut:1969, end:1994,
+    first:{ date:"Dec 4, 1969",  venue:"Fillmore Auditorium", city:"San Francisco, CA" },
+    last: { date:"Sep 20, 1994", venue:"Boston Garden",   city:"Boston, MA" },
+    gap:  { days:450, fromDate:"Nov 1974", toDate:"Mar 1976", note:"Marty Robbins cover; Bob Weir specialty" } },
+
+  { name:"Big River",              plays:249, debut:1970, end:1995,
+    first:{ date:"Jan 14, 1970", venue:"Fillmore West",   city:"San Francisco, CA" },
+    last: { date:"Jul 2, 1995",  venue:"Deer Creek Music Center", city:"Noblesville, IN" },
+    gap:  { days:460, fromDate:"Nov 1974", toDate:"Mar 1976", note:"Johnny Cash cover; Weir staple" } },
+
+  { name:"Mexicali Blues",         plays:302, debut:1971, end:1994,
+    first:{ date:"Jul 31, 1971", venue:"Yale Bowl",       city:"New Haven, CT" },
+    last: { date:"Sep 18, 1994", venue:"Boston Garden",   city:"Boston, MA" },
+    gap:  { days:420, fromDate:"Nov 1974", toDate:"Feb 1976", note:"Weir/Barlow signature" } },
+
+  { name:"Mama Tried",             plays:268, debut:1969, end:1995,
+    first:{ date:"Jan 17, 1969", venue:"Fillmore West",   city:"San Francisco, CA" },
+    last: { date:"Jun 22, 1995", venue:"Knickerbocker Arena", city:"Albany, NY" },
+    gap:  { days:340, fromDate:"(small gaps)", toDate:"", note:"Merle Haggard cover; Weir country staple" } },
+
+  { name:"Black Peter",            plays:274, debut:1969, end:1995,
+    first:{ date:"Nov 2, 1969",  venue:"Fillmore Auditorium", city:"San Francisco, CA" },
+    last: { date:"Jul 2, 1995",  venue:"Deer Creek Music Center", city:"Noblesville, IN" },
+    gap:  { days:480, fromDate:"Nov 1974", toDate:"Apr 1976", note:"Slow, gorgeous Garcia/Hunter ballad" } },
+
+  { name:"Sugaree",                plays:294, debut:1972, end:1995,
+    first:{ date:"Aug 27, 1972", venue:"Berkeley Community Theatre", city:"Berkeley, CA" },
+    last: { date:"Jul 9, 1995",  venue:"Soldier Field",  city:"Chicago, IL" },
+    gap:  { days:540, fromDate:"Nov 1974", toDate:"Jun 1976", note:"Garcia classic; from Garcia solo album" } },
+
+  { name:"Not Fade Away",          plays:432, debut:1968, end:1995,
+    first:{ date:"Aug 23, 1968", venue:"Shrine Auditorium", city:"Los Angeles, CA" },
+    last: { date:"Jul 9, 1995",  venue:"Soldier Field",  city:"Chicago, IL" },
+    gap:  { days:430, fromDate:"Nov 1974", toDate:"Mar 1976", note:"Buddy Holly cover; became a driving show closer" } },
+
+  { name:"Going Down the Road",    plays:405, debut:1969, end:1995,
+    first:{ date:"Feb 14, 1969", venue:"Fillmore West",   city:"San Francisco, CA" },
+    last: { date:"Jul 9, 1995",  venue:"Soldier Field",   city:"Chicago, IL" },
+    gap:  { days:400, fromDate:"Nov 1974", toDate:"Mar 1976", note:"Often followed Not Fade Away" } },
+
+  { name:"One More Saturday Night",plays:340, debut:1971, end:1995,
+    first:{ date:"Aug 7, 1971",  venue:"Fillmore West",   city:"San Francisco, CA" },
+    last: { date:"Jul 8, 1995",  venue:"Soldier Field",   city:"Chicago, IL" },
+    gap:  { days:280, fromDate:"(small gaps)", toDate:"", note:"Weir encore staple played on Saturdays" } },
+
+  { name:"Promised Land",          plays:424, debut:1971, end:1995,
+    first:{ date:"Dec 19, 1971", venue:"Felt Forum",      city:"New York, NY" },
+    last: { date:"Jul 8, 1995",  venue:"Soldier Field",   city:"Chicago, IL" },
+    gap:  { days:400, fromDate:"Nov 1974", toDate:"Mar 1976", note:"Chuck Berry cover; common show opener for Weir" } },
+
+  { name:"Row Jimmy",              plays:239, debut:1973, end:1995,
+    first:{ date:"Feb 9, 1973",  venue:"Roscoe Maples Pavilion", city:"Stanford, CA" },
+    last: { date:"Jul 7, 1995",  venue:"Soldier Field",   city:"Chicago, IL" },
+    gap:  { days:510, fromDate:"Nov 1974", toDate:"Jun 1976", note:"Gentle Garcia/Hunter tune; from Wake of the Flood" } },
+
+  { name:"Feel Like a Stranger",   plays:344, debut:1980, end:1995,
+    first:{ date:"Mar 31, 1980", venue:"Coliseum",        city:"Charlotte, NC" },
+    last: { date:"Jul 9, 1995",  venue:"Soldier Field",   city:"Chicago, IL" },
+    gap:  { days:320, fromDate:"(occasional rests)", toDate:"", note:"From Go to Heaven; atmospheric Weir opener" } },
+
+  { name:"Lost Sailor",            plays:277, debut:1980, end:1995,
+    first:{ date:"Feb 25, 1980", venue:"Oakland-Alameda Coliseum", city:"Oakland, CA" },
+    last: { date:"Jul 8, 1995",  venue:"Soldier Field",   city:"Chicago, IL" },
+    gap:  { days:290, fromDate:"(small gaps)", toDate:"", note:"Usually pairs with Saint of Circumstance" } },
+
+  { name:"Saint of Circumstance",  plays:280, debut:1980, end:1995,
+    first:{ date:"Feb 25, 1980", venue:"Oakland-Alameda Coliseum", city:"Oakland, CA" },
+    last: { date:"Jul 9, 1995",  venue:"Soldier Field",   city:"Chicago, IL" },
+    gap:  { days:290, fromDate:"(small gaps)", toDate:"", note:"Weir/Barlow; usually preceded by Lost Sailor" } },
+
+  { name:"The Wheel",              plays:261, debut:1971, end:1995,
+    first:{ date:"Dec 10, 1971", venue:"Felt Forum",      city:"New York, NY" },
+    last: { date:"Jul 8, 1995",  venue:"Soldier Field",   city:"Chicago, IL" },
+    gap:  { days:480, fromDate:"Nov 1974", toDate:"Mar 1976", note:"Garcia/Hunter/Kreutzmann; cosmic fan favorite" } },
+
+  { name:"Here Comes Sunshine",    plays:62, debut:1973, end:1993,
+    first:{ date:"Jan 10, 1973", venue:"Stanford Frost Amphitheatre", city:"Palo Alto, CA" },
+    last: { date:"Mar 27, 1993", venue:"Knickerbocker Arena", city:"Albany, NY" },
+    gap:  { days:6452, fromDate:"Jun 23, 1974", toDate:"Feb 22, 1992",
+            note:"Stunning 17.7-year gap - the longest of any regularly-played GD song - then a joyous revival in 1992" } },
+
+  { name:"Passenger",              plays:131, debut:1977, end:1994,
+    first:{ date:"Jan 17, 1977", venue:"Paramount Theatre", city:"Portland, OR" },
+    last: { date:"Dec 11, 1994", venue:"Oakland-Alameda Coliseum", city:"Oakland, CA" },
+    gap:  { days:3304, fromDate:"Sep 3, 1983", toDate:"Sep 20, 1992",
+            note:"9-year gap - dropped in 1983, revived in 1992 to great fan excitement" } },
+
+  { name:"Ramble On Rose",         plays:231, debut:1971, end:1994,
+    first:{ date:"Oct 19, 1971", venue:"Northrop Auditorium", city:"Minneapolis, MN" },
+    last: { date:"Jul 3, 1994",  venue:"Autzen Stadium",  city:"Eugene, OR" },
+    gap:  { days:540, fromDate:"Nov 1974", toDate:"Jul 1976", note:"Garcia/Hunter nursery rhyme-style folk tune" } },
+
+  { name:"Ripple",                 plays:88, debut:1970, end:1995,
+    first:{ date:"Aug 18, 1970", venue:"Family Dog at the Great Highway", city:"San Francisco, CA" },
+    last: { date:"Feb 22, 1995", venue:"Delta Center",    city:"Salt Lake City, UT" },
+    gap:  { days:2100, fromDate:"(long gaps between appearances)", toDate:"", note:"Rarely performed live; more of a special occasion song" } },
+];
+
+// =============================================================================
+// MAP SETUP
+// =============================================================================
+const map = L.map('map', { center:[38,-96], zoom:4, minZoom:2 });
+
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+  attribution:'&copy; OpenStreetMap contributors &copy; CARTO',
+  subdomains:'abcd', maxZoom:19
+}).addTo(map);
+
+// =============================================================================
+// PROPORTIONAL CIRCLE ICONS
+// =============================================================================
+function markerSize(shows) {
+  return Math.max(10, Math.round(8 + Math.sqrt(shows) * 3.2));
+}
+
+function makeIcon(shows, state) {
+  // Steal Your Face palette: gray (few) → blue (mid) → red (many)
+  const sz = markerSize(shows);
+  let bg, border, opacity, glow;
+  if (state === 'highlight') {
+    bg = shows >= 20 ? '#c41230' : shows >= 8 ? '#1a4a9c' : '#888';
+    border = '#e8e8e8'; opacity = 1;
+    glow = shows >= 20
+      ? `0 0 ${sz/2}px rgba(196,18,48,.9), 0 0 ${sz}px rgba(196,18,48,.4)`
+      : `0 0 ${sz/2}px rgba(26,74,156,.9), 0 0 ${sz}px rgba(26,74,156,.4)`;
+  } else if (state === 'dim') {
+    bg = '#222'; border = '#333'; opacity = 0.2; glow = 'none';
+  } else {
+    bg = shows >= 20 ? '#c41230' : shows >= 8 ? '#1a4a9c' : '#666';
+    border = '#e8e8e8'; opacity = 0.88;
+    glow = shows >= 20 ? '0 0 5px rgba(196,18,48,.5)' : '0 0 4px rgba(26,74,156,.4)';
+  }
+  return L.divIcon({
+    className:'',
+    html:`<div style="width:${sz}px;height:${sz}px;border-radius:50%;background:${bg};border:1.5px solid ${border};box-shadow:${glow};opacity:${opacity};"></div>`,
+    iconSize:[sz,sz], iconAnchor:[sz/2,sz/2], popupAnchor:[0,-sz/2-2]
+  });
+}
+
+// =============================================================================
+// BUILD MARKERS
+// =============================================================================
+const clusterGroup = L.markerClusterGroup({
+  maxClusterRadius:50, spiderfyOnMaxZoom:true, showCoverageOnHover:false
+});
+
+const markerData = venues.map(v => {
+  const [name, city, state, lat, lon, shows, notes] = v;
+  const m = L.marker([lat, lon], { icon: makeIcon(shows, 'normal') });
+  const sl = shows === 1 ? '1 show' : `~${shows} shows`;
+  m.bindPopup(`<div class="pu-venue">&#x1F480; ${name}</div><div class="pu-loc">&#x1F4CD; ${city}, ${state}</div><div class="pu-detail"><span>${sl}</span><br/>${notes}</div>`, { maxWidth:260 });
+  return { m, name, city, shows };
+});
+markerData.forEach(d => clusterGroup.addLayer(d.m));
+map.addLayer(clusterGroup);
+document.getElementById('venue-count').textContent = venues.length;
+map.fitBounds(L.latLngBounds(venues.map(v=>[v[3],v[4]])).pad(0.05));
+
+// =============================================================================
+// SONG LIST UI
+// =============================================================================
+let activeSong = null;
+
+function buildSongList(filter) {
+  const list = document.getElementById('song-list');
+  list.innerHTML = '';
+  const q = (filter || '').toLowerCase();
+  songs
+    .filter(s => s.name.toLowerCase().includes(q))
+    .sort((a,b) => a.name.localeCompare(b.name))
+    .forEach(s => {
+      const div = document.createElement('div');
+      div.className = 'song-item' + (activeSong === s.name ? ' active' : '');
+      div.innerHTML = `<span>${s.name}</span><span class="song-plays">${s.plays.toLocaleString()}x</span>`;
+      div.onclick = () => selectSong(s);
+      list.appendChild(div);
+    });
+}
+buildSongList();
+
+function filterSongList() {
+  buildSongList(document.getElementById('song-search').value);
+}
+
+// =============================================================================
+// SONG SELECTION & FILTERING
+// =============================================================================
+function fmtDate(d) { return d || '—'; }
+function fmtDays(days) {
+  if (!days || days < 10) return 'No significant gap';
+  const yrs = (days / 365.25).toFixed(1);
+  return `${days.toLocaleString()} days (${yrs} yrs)`;
+}
+
+function selectSong(song) {
+  activeSong = song.name;
+  buildSongList(document.getElementById('song-search').value);
+
+  // Update dashboard
+  document.getElementById('dashboard').classList.add('visible');
+  document.getElementById('dash-song-name').textContent = song.name;
+  document.getElementById('d-total').textContent = song.plays.toLocaleString() + ' times';
+  document.getElementById('d-first-date').textContent = fmtDate(song.first.date);
+  document.getElementById('d-first-venue').textContent = song.first.venue + '\n' + song.first.city;
+  document.getElementById('d-last-date').textContent = fmtDate(song.last.date);
+  document.getElementById('d-last-venue').textContent = song.last.venue + '\n' + song.last.city;
+  document.getElementById('d-gap-dur').textContent = fmtDays(song.gap.days);
+  const gapDetail = song.gap.fromDate && song.gap.toDate
+    ? `${song.gap.fromDate} to ${song.gap.toDate}\n${song.gap.note}`
+    : song.gap.note;
+  document.getElementById('d-gap-detail').textContent = gapDetail;
+
+  // Update stats bar
+  const note = document.getElementById('filter-note');
+  note.style.display = 'inline';
+  note.textContent = `Showing era for: ${song.name} (${song.debut}–${song.end})`;
+
+  // Highlight/dim markers by era overlap
+  applyEraFilter(song.debut, song.end);
+}
+
+function applyEraFilter(debut, end) {
+  clusterGroup.clearLayers();
+  markerData.forEach(d => {
+    const key = d.name + '|' + d.city;
+    const era = venueEra[key] || [1965, 1995];
+    // Overlap: song era and venue era intersect?
+    const inEra = debut <= era[1] && end >= era[0];
+    d.m.setIcon(makeIcon(d.shows, inEra ? 'highlight' : 'dim'));
+    clusterGroup.addLayer(d.m);
+  });
+}
+
+function clearSong() {
+  activeSong = null;
+  buildSongList(document.getElementById('song-search').value);
+  document.getElementById('dashboard').classList.remove('visible');
+  document.getElementById('filter-note').style.display = 'none';
+  clusterGroup.clearLayers();
+  markerData.forEach(d => {
+    d.m.setIcon(makeIcon(d.shows, 'normal'));
+    clusterGroup.addLayer(d.m);
+  });
+}
+</script>
+</body>
+</html>
